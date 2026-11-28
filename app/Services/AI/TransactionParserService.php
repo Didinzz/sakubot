@@ -120,8 +120,12 @@ class TransactionParserService
 
     private function candidateModels(): array
     {
-        $primary = trim((string) config('services.gemini.model', 'gemini-2.5-flash'));
-        $fallbacks = (array) config('services.gemini.fallback_models', ['gemini-3.5-flash', 'gemini-2.5-flash-lite']);
+        $primary = trim((string) config('services.gemini.model', 'gemini-flash-lite-latest'));
+        $fallbacks = (array) config('services.gemini.fallback_models', [
+            'gemini-3.5-flash-lite',
+            'gemini-3.5-flash',
+            'gemini-2.5-flash',
+        ]);
 
         return array_values(array_unique(array_filter(array_merge([$primary], $fallbacks))));
     }
@@ -147,7 +151,7 @@ class TransactionParserService
 
                 return [
                     'ok' => false,
-                    'retryable' => in_array($status, [429, 500, 502, 503, 504], true),
+                    'retryable' => in_array($status, [404, 429, 500, 502, 503, 504], true),
                     'reason' => 'api_error',
                     'message' => 'Gagal menghubungi Gemini API.',
                 ];
