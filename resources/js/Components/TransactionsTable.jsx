@@ -130,15 +130,16 @@ export default function TransactionsTable({
                 id: 'row_number',
                 header: 'No',
                 enableSorting: false,
-                cell: ({ row, table }) => {
-                    const { pageIndex, pageSize } = table.getState().pagination;
-                    const visibleIndex = table
+                cell: ({ row, table: cellTable }) => {
+                    const pagination = cellTable.store?.state?.pagination ??
+                        cellTable.state?.pagination ?? { pageIndex: 0, pageSize: 10 };
+                    const visibleIndex = cellTable
                         .getRowModel()
                         .rows.findIndex((r) => r.id === row.id);
 
                     return (
                         <span className="text-xs font-medium text-slate-400 tabular-nums">
-                            {pageIndex * pageSize + Math.max(0, visibleIndex) + 1}
+                            {pagination.pageIndex * pagination.pageSize + Math.max(0, visibleIndex) + 1}
                         </span>
                     );
                 },
