@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { flexRender } from '@tanstack/react-table';
 import {
     getCoreRowModel,
@@ -7,6 +7,7 @@ import {
     getSortedRowModel,
     useLegacyTable as useReactTable,
 } from '@tanstack/react-table/legacy';
+import { AnimatePresence, motion } from 'motion/react';
 import {
     ArrowDown,
     ArrowDownLeft,
@@ -14,12 +15,15 @@ import {
     ArrowUpDown,
     ArrowUpRight,
     Bot,
+    CheckSquare,
     ChevronLeft,
     ChevronRight,
     Globe,
     Pencil,
+    RotateCcw,
     Search,
     Trash2,
+    X,
 } from 'lucide-react';
 import { Badge } from '@/Components/ui/badge';
 import { Button } from '@/Components/ui/button';
@@ -40,7 +44,6 @@ import {
     TableRow,
 } from '@/Components/ui/table';
 import {
-    CategoryIcon,
     formatHariIndonesia,
     formatRupiah,
     formatTanggalIndonesia,
@@ -57,13 +60,89 @@ function SortIcon({ direction }) {
     return <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />;
 }
 
-export default function TransactionsTable({ transactions, onEdit, onDelete }) {
+function SelectionCheckbox({ checked, indeterminate, onChange, label }) {
+    const ref = useRef(null);
+
+    useEffect(() => {
+        if (ref.current) {
+            ref.current.indeterminate = Boolean(indeterminate);
+        }
+    }, [indeterminate]);
+
+    return (
+        <input
+            ref={ref}
+            type="checkbox"
+            checked={Boolean(checked)}
+            onChange={onChange}
+            aria-label={label}
+            className="h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600 focus:ring-2 focus:ring-blue-600 focus:ring-offset-1"
+        />
+    );
+}
+
+export default function TransactionsTable({
+    transactions,
+    isTrashed = false,
+    onEdit,
+    onDelete,
+    onRestore,
+    onForceDelete,
+    onBulkDelete,
+    onBulkRestore,
+}) {
     const [sorting, setSorting] = useState([{ id: 'transaction_date', desc: true }]);
     const [globalFilter, setGlobalFilter] = useState('');
+    const [rowSelection, setRowSelection] = useState({});
     const [sortAnnouncement, setSortAnnouncement] = useState('');
+
+    useEffect(() => {
+        setRowSelection({});
+    }, [transactions, isTrashed]);
 
     const columns = useMemo(
         () => [
+            {
+                id: 'select',
+                enableSorting: false,
+                header: ({ table }) => (
+                    <div className="flex items-center justify-center">
+                        <SelectionCheckbox
+                            checked={table.getIsAllPageRowsSelected()}
+                            indeterminate={table.getIsSomePageRowsSelected()}
+                            onChange={table.getToggleAllPageRowsSelectedHandler()}
+                            label="Pilih semua transaksi di halaman ini"
+                        />
+                    </div>
+                ),
+                cell: ({ row }) => (
+                    <div className="flex items-center justify-center pt-0.5">
+                        <SelectionCheckbox
+                            checked={row.getIsSelected()}
+                            indeterminate={row.getIsSomeSelected()}
+                            onChange={row.getToggleSelectedHandler()}
+                            label={`Pilih transaksi ${row.original.description}`}
+                        />
+                    </div>
+                ),
+            },
+            {
+                id: 'row_number',
+                header: 'No',
+                enableSorting: false,
+                cell: ({ row, table }) => {
+                    const { pageIndex, pageSize } = table.getState().pagination;
+                    const visibleIndex = table
+                        .getRowModel()
+                        .rows.findIndex((r) => r.id === row.id);
+
+                    return (
+                        <span className="text-xs font-medium text-slate-400 tabular-nums">
+                            {pageIndex * pageSize + Math.max(0, visibleIndex) + 1}
+                        </span>
+                    );
+                },
+            },
             {
                 accessorKey: 'transaction_date',
                 header: 'Hari & Tanggal',
@@ -82,41 +161,32 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                 accessorKey: 'description',
                 header: 'Deskripsi',
                 cell: ({ row }) => (
-                    <div className="min-w-[220px] max-w-md space-y-1">
+                    <div className="min-w-[220px] max-w-lg space-y-1">
                         <p className="whitespace-normal break-words text-sm leading-relaxed text-slate-800">
                             {row.original.description}
                         </p>
-                        <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                            {row.original.source === 'telegram' ? (
-                                <>
-                                    <Bot className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
-                                    <span>Via Telegram</span>
-                                </>
-                            ) : (
-                                <>
-                                    <Globe className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                                    <span>Via Web</span>
-                                </>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                            <span className="inline-flex items-center gap-1">
+                                {row.original.source === 'telegram' ? (
+                                    <>
+                                        <Bot className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
+                                        <span>Via Telegram</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Globe className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                                        <span>Via Web</span>
+                                    </>
+                                )}
+                            </span>
+                            {isTrashed && row.original.deleted_at && (
+                                <span className="text-red-500">
+                                    • Dihapus {row.original.deleted_at}
+                                </span>
                             )}
                         </div>
                     </div>
                 ),
-            },
-            {
-                id: 'category_name',
-                accessorFn: (row) => row.category?.name ?? 'Lainnya',
-                header: 'Kategori',
-                cell: ({ row }) => {
-                    const cat = row.original.category;
-                    return (
-                        <div className="inline-flex items-center gap-2 whitespace-nowrap text-sm text-slate-700">
-                            <span className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-blue-600">
-                                <CategoryIcon name={cat?.icon} className="h-3.5 w-3.5" />
-                            </span>
-                            <span>{cat?.name ?? 'Lainnya'}</span>
-                        </div>
-                    );
-                },
             },
             {
                 accessorKey: 'type',
@@ -156,42 +226,70 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                 id: 'actions',
                 header: 'Aksi',
                 enableSorting: false,
-                cell: ({ row }) => (
-                    <div className="flex items-center justify-end gap-1">
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onEdit(row.original)}
-                            aria-label={`Edit transaksi ${row.original.description}`}
-                            title="Edit"
-                        >
-                            <Pencil className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onDelete(row.original)}
-                            aria-label={`Hapus transaksi ${row.original.description}`}
-                            title="Hapus"
-                            className="text-slate-500 hover:bg-red-50 hover:text-red-600"
-                        >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </Button>
-                    </div>
-                ),
+                cell: ({ row }) =>
+                    isTrashed ? (
+                        <div className="flex items-center justify-end gap-1">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => onRestore(row.original)}
+                                className="h-8 gap-1 text-xs"
+                            >
+                                <RotateCcw className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                                <span>Pulihkan</span>
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => onForceDelete(row.original)}
+                                aria-label={`Hapus permanen transaksi ${row.original.description}`}
+                                title="Hapus Permanen"
+                                className="text-slate-500 hover:bg-red-50 hover:text-red-600"
+                            >
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </Button>
+                        </div>
+                    ) : (
+                        <div className="flex items-center justify-end gap-1">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => onEdit(row.original)}
+                                aria-label={`Edit transaksi ${row.original.description}`}
+                                title="Edit"
+                            >
+                                <Pencil className="h-4 w-4" aria-hidden="true" />
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => onDelete(row.original)}
+                                aria-label={`Hapus transaksi ${row.original.description}`}
+                                title="Pindahkan ke Sampah"
+                                className="text-slate-500 hover:bg-red-50 hover:text-red-600"
+                            >
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </Button>
+                        </div>
+                    ),
             },
         ],
-        [onEdit, onDelete],
+        [isTrashed, onEdit, onDelete, onRestore, onForceDelete],
     );
 
     const table = useReactTable({
         data: transactions,
         columns,
+        getRowId: (row) => String(row.id),
+        enableRowSelection: true,
         state: {
             sorting,
             globalFilter,
+            rowSelection,
         },
         onSortingChange: (updater) => {
             const next = typeof updater === 'function' ? updater(sorting) : updater;
@@ -203,6 +301,7 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
             }
         },
         onGlobalFilterChange: setGlobalFilter,
+        onRowSelectionChange: setRowSelection,
         getCoreRowModel: getCoreRowModel(),
         getSortedRowModel: getSortedRowModel(),
         getFilteredRowModel: getFilteredRowModel(),
@@ -220,6 +319,9 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
     const startRow = filteredCount === 0 ? 0 : pageIndex * pageSize + 1;
     const endRow = Math.min(filteredCount, (pageIndex + 1) * pageSize);
 
+    const selectedRows = table.getSelectedRowModel().rows.map((r) => r.original);
+    const selectedIds = selectedRows.map((r) => r.id);
+
     return (
         <div className="space-y-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -236,7 +338,7 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                         type="search"
                         value={globalFilter}
                         onChange={(e) => setGlobalFilter(e.target.value)}
-                        placeholder="Cari cepat deskripsi atau kategori..."
+                        placeholder="Cari cepat deskripsi transaksi..."
                         className="pl-9"
                     />
                 </search>
@@ -265,6 +367,58 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                 </div>
             </div>
 
+            <AnimatePresence>
+                {selectedIds.length > 0 && (
+                    <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.16 }}
+                        className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                        <div className="flex items-center gap-2 text-sm font-medium text-blue-800">
+                            <CheckSquare className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                            <span>{selectedIds.length} transaksi dipilih</span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setRowSelection({})}
+                                className="h-8 text-xs text-slate-600"
+                            >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Batal Pilih</span>
+                            </Button>
+                            {isTrashed ? (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => onBulkRestore(selectedIds)}
+                                    className="h-8 text-xs"
+                                >
+                                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Pulihkan Terpilih</span>
+                                </Button>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="sm"
+                                    onClick={() => onBulkDelete(selectedIds)}
+                                    className="h-8 text-xs"
+                                >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Hapus Terpilih</span>
+                                </Button>
+                            )}
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
             <div role="status" className="sr-only">
                 {sortAnnouncement}
             </div>
@@ -287,6 +441,8 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                                     const sorted = header.column.getIsSorted();
                                     const isActions = header.id === 'actions';
                                     const isAmount = header.id === 'amount';
+                                    const isSelect = header.id === 'select';
+                                    const isRowNumber = header.id === 'row_number';
 
                                     return (
                                         <TableHead
@@ -299,7 +455,17 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                                                         : 'descending'
                                                     : undefined
                                             }
-                                            className={isActions ? 'text-right' : isAmount ? 'text-right' : undefined}
+                                            className={
+                                                isSelect
+                                                    ? 'w-11 px-3 text-center'
+                                                    : isRowNumber
+                                                      ? 'w-12 px-3'
+                                                      : isActions
+                                                        ? 'text-right'
+                                                        : isAmount
+                                                          ? 'text-right'
+                                                          : undefined
+                                            }
                                         >
                                             {canSort ? (
                                                 <button
@@ -332,15 +498,27 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                     <TableBody>
                         {table.getRowModel().rows.length > 0 ? (
                             table.getRowModel().rows.map((row) => (
-                                <TableRow key={row.id}>
+                                <TableRow
+                                    key={row.id}
+                                    className={row.getIsSelected() ? 'bg-blue-50/40' : undefined}
+                                >
                                     {row.getVisibleCells().map((cell) => {
                                         const isActions = cell.column.id === 'actions';
                                         const isAmount = cell.column.id === 'amount';
+                                        const isSelect = cell.column.id === 'select';
+                                        const isRowNumber = cell.column.id === 'row_number';
+
                                         return (
                                             <TableCell
                                                 key={cell.id}
                                                 className={
-                                                    isActions || isAmount ? 'text-right' : undefined
+                                                    isSelect
+                                                        ? 'px-3 text-center'
+                                                        : isRowNumber
+                                                          ? 'px-3'
+                                                          : isActions || isAmount
+                                                            ? 'text-right'
+                                                            : undefined
                                                 }
                                             >
                                                 {flexRender(
@@ -358,7 +536,9 @@ export default function TransactionsTable({ transactions, onEdit, onDelete }) {
                                     colSpan={columns.length}
                                     className="h-32 text-center text-sm text-slate-400"
                                 >
-                                    Belum ada transaksi pada periode atau filter ini.
+                                    {isTrashed
+                                        ? 'Tidak ada transaksi di folder sampah.'
+                                        : 'Belum ada transaksi pada periode atau filter ini.'}
                                 </TableCell>
                             </TableRow>
                         )}

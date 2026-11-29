@@ -234,16 +234,27 @@ class TelegramUpdateHandler
 
     private function sendAskAmountMessage(int|string $chatId, int $userId, array $items): void
     {
-        $missingItem = collect($items)->first(fn (array $item) => ($item['amount'] ?? 0) <= 0) ?? $items[0];
+        $missingIndex = 0;
+        $missingItem = $items[0];
+        foreach ($items as $idx => $item) {
+            if (($item['amount'] ?? 0) <= 0) {
+                $missingIndex = $idx;
+                $missingItem = $item;
+                break;
+            }
+        }
+
         $isIncome = ($missingItem['type'] ?? 'expense') === 'income';
         $typeBadge = $isIncome ? '💰 <b>PEMASUKAN</b>' : '💸 <b>PENGELUARAN</b>';
-        $dateFormatted = Carbon::parse($missingItem['transaction_date'])->locale('id')->translatedFormat('d M Y');
+        $dateFormatted = Carbon::parse($missingItem['transaction_date'])->locale('id')->translatedFormat('l, d M Y');
+        $itemLabel = count($items) > 1
+            ? ' (Item #'.($missingIndex + 1).' dari '.count($items).')'
+            : '';
 
         $message = implode("\n", [
-            '❓ <b>Nominal Belum Disebutkan</b>',
+            "❓ <b>Nominal Belum Disebutkan{$itemLabel}</b>",
             '',
             $typeBadge,
-            '🏷️ Kategori: '.e((string) ($missingItem['category_name'] ?? 'Lainnya')),
             "📅 Tanggal: {$dateFormatted}",
             '📝 Deskripsi: '.e((string) $missingItem['description']),
             '',
@@ -376,20 +387,10 @@ class TelegramUpdateHandler
                 return;
             }
 
-            $categories = Category::whereNull('user_id')
-                ->orWhere('user_id', $draft['user_id'])
-                ->get();
-
-            $updatedItems = [];
-            $newTypeLabel = '';
-
             foreach ($draft['items'] as $item) {
                 $nextType = ($item['type'] ?? 'expense') === 'expense' ? 'income' : 'expense';
-                $category = $this->parser->resolveCategory((string) ($item['category_name'] ?? ''), $nextType, $categories);
-
                 $item['type'] = $nextType;
-                $item['category_id'] = $category?->id;
-                $item['category_name'] = $category?->name ?? 'Lainnya';
+                $item['category_id'] = null;
                 $updatedItems[] = $item;
                 $newTypeLabel = $nextType === 'income' ? 'Pemasukan' : 'Pengeluaran';
             }
@@ -422,7 +423,7 @@ class TelegramUpdateHandler
             foreach ($draft['items'] as $item) {
                 Transaction::create([
                     'user_id' => $draft['user_id'],
-                    'category_id' => $item['category_id'],
+                    'category_id' => null,
                     'type' => $item['type'],
                     'amount' => $item['amount'],
                     'description' => $item['description'],
@@ -462,13 +463,21 @@ class TelegramUpdateHandler
 
     private function formatDraftMessage(array $items, bool $isSaved): string
     {
+        $count = count($items);
         $header = $isSaved
             ? '✅ <b>TERSIMPAN KE PEMBUKUAN</b>'
             : '⏳ <b>PREVIEW DRAFT (Belum Tersimpan)</b>';
 
+        if ($count > 1) {
+            $header .= " ({$count} transaksi)";
+        }
+
         $blocks = [$header];
         $hasSuspiciousSmall = false;
         $hasSuspiciousLarge = false;
+        $totalIncome = 0;
+        $totalExpense = 0;
+        $descLimit = $count > 4 ? 350 : 1500;
 
         foreach ($items as $index => $item) {
             $amount = (int) ($item['amount'] ?? 0);
@@ -479,19 +488,35 @@ class TelegramUpdateHandler
             }
 
             $isIncome = ($item['type'] ?? 'expense') === 'income';
+            if ($isIncome) {
+                $totalIncome += $amount;
+            } else {
+                $totalExpense += $amount;
+            }
+
             $typeBadge = $isIncome ? '💰 <b>PEMASUKAN</b>' : '💸 <b>PENGELUARAN</b>';
             $amountFormatted = 'Rp '.number_format($amount, 0, ',', '.');
-            $dateFormatted = Carbon::parse($item['transaction_date'])->locale('id')->translatedFormat('d M Y');
-            $prefix = count($items) > 1 ? '#'.($index + 1).' • ' : '';
-            $previewDesc = mb_strimwidth((string) $item['description'], 0, 1500, '...');
+            $dateFormatted = Carbon::parse($item['transaction_date'])->locale('id')->translatedFormat('l, d M Y');
+            $prefix = $count > 1 ? '#'.($index + 1).' • ' : '';
+            $previewDesc = mb_strimwidth((string) $item['description'], 0, $descLimit, '...');
 
             $blocks[] = implode("\n", [
                 "{$prefix}{$typeBadge}",
                 "💵 Nominal: <b>{$amountFormatted}</b>",
-                '🏷️ Kategori: '.e((string) ($item['category_name'] ?? 'Lainnya')),
                 "📅 Tanggal: {$dateFormatted}",
                 '📝 Deskripsi: '.e($previewDesc),
             ]);
+        }
+
+        if ($count > 1) {
+            $summaryLines = ["📦 <b>Ringkasan {$count} Transaksi:</b>"];
+            if ($totalIncome > 0) {
+                $summaryLines[] = '• 💰 Total Masuk: <b>'.$this->formatRupiah($totalIncome).'</b>';
+            }
+            if ($totalExpense > 0) {
+                $summaryLines[] = '• 💸 Total Keluar: <b>'.$this->formatRupiah($totalExpense).'</b>';
+            }
+            $blocks[] = implode("\n", $summaryLines);
         }
 
         if (! $isSaved) {
@@ -688,27 +713,9 @@ class TelegramUpdateHandler
             '• 💸 Total Pengeluaran: <b>'.$this->formatRupiah($expense).'</b>',
             '• ⚖️ Selisih: <b>'.$this->formatRupiah($net, signed: true).'</b>',
             "• 🧾 Jumlah Transaksi: <b>{$count}</b>",
+            '',
+            '<i>Klik tombol di bawah untuk ganti periode lain:</i>',
         ];
-
-        $topCategories = (clone $query)
-            ->where('type', 'expense')
-            ->with('category:id,name')
-            ->get()
-            ->groupBy(fn (Transaction $t) => $t->category?->name ?? 'Lainnya')
-            ->map(fn ($group) => (int) $group->sum('amount'))
-            ->sortDesc()
-            ->take(3);
-
-        if ($topCategories->isNotEmpty()) {
-            $lines[] = '';
-            $lines[] = '<b>Pengeluaran Terbanyak:</b>';
-            foreach ($topCategories as $catName => $catTotal) {
-                $lines[] = '  - '.e((string) $catName).': <b>'.$this->formatRupiah($catTotal).'</b>';
-            }
-        }
-
-        $lines[] = '';
-        $lines[] = '<i>Klik tombol di bawah untuk ganti periode lain:</i>';
 
         return implode("\n", $lines);
     }
@@ -748,10 +755,10 @@ class TelegramUpdateHandler
         $message = implode("\n", [
             '👋 <b>Selamat datang di SakuBot!</b>',
             '',
-            'Kirim catatan keuangan dengan bahasa bebas (boleh deskripsi panjang). Jika lupa menulis nominalnya, bot akan menanyakannya terlebih dahulu, lalu menampilkan <b>Preview Draft</b> sebelum disimpan:',
+            'Kirim catatan keuangan dengan bahasa bebas (boleh deskripsi panjang, bahkan banyak transaksi sekaligus dalam satu chat). Jika lupa menulis nominalnya, bot akan menanyakannya terlebih dahulu, lalu menampilkan <b>Preview Draft</b> sebelum disimpan:',
             '• <i>beli bahan kemasan 10 pack dari Toko Maju 250rb nota #04</i>',
+            '• <i>kemarin beli tepung 1.2jt &amp; ongkir 150rb, hari ini terima penjualan 2.5jt</i>',
             '• <i>beli tepung terigu 10 sak dari Toko Makmur</i> (nanti ditanya harganya)',
-            '• <i>kemarin terima pelunasan invoice Pak Budi 1.5jt</i>',
             '',
             '<b>Perintah tersedia:</b>',
             '/total — Hitung total dengan pilihan filter (Hari Ini, Minggu Ini, Bulan Ini, dll)',

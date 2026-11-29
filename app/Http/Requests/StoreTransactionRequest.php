@@ -17,7 +17,6 @@ class StoreTransactionRequest extends FormRequest
         return [
             'type' => ['required', Rule::in(['income', 'expense'])],
             'amount' => ['required', 'integer', 'min:1'],
-            'category_id' => ['nullable', 'integer', 'exists:categories,id'],
             'description' => ['required', 'string', 'max:5000'],
             'transaction_date' => ['required', 'date_format:Y-m-d'],
         ];

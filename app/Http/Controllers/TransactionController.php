@@ -14,6 +14,7 @@ class TransactionController extends Controller
         Transaction::create([
             ...$request->validated(),
             'user_id' => $request->user()->id,
+            'category_id' => null,
             'source' => 'web',
         ]);
 
@@ -35,6 +36,58 @@ class TransactionController extends Controller
 
         $transaction->delete();
 
-        return back()->with('success', 'Transaksi berhasil dihapus.');
+        return back()->with('success', 'Transaksi dipindahkan ke sampah.');
+    }
+
+    public function bulkDestroy(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer'],
+        ]);
+
+        Transaction::query()
+            ->where('user_id', $request->user()->id)
+            ->whereIn('id', $validated['ids'])
+            ->delete();
+
+        return back()->with('success', 'Transaksi terpilih dipindahkan ke sampah.');
+    }
+
+    public function restore(Request $request, int $id): RedirectResponse
+    {
+        $transaction = Transaction::onlyTrashed()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($id);
+
+        $transaction->restore();
+
+        return back()->with('success', 'Transaksi berhasil dipulihkan.');
+    }
+
+    public function bulkRestore(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer'],
+        ]);
+
+        Transaction::onlyTrashed()
+            ->where('user_id', $request->user()->id)
+            ->whereIn('id', $validated['ids'])
+            ->restore();
+
+        return back()->with('success', 'Transaksi terpilih berhasil dipulihkan.');
+    }
+
+    public function forceDelete(Request $request, int $id): RedirectResponse
+    {
+        $transaction = Transaction::onlyTrashed()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($id);
+
+        $transaction->forceDelete();
+
+        return back()->with('success', 'Transaksi dihapus permanen.');
     }
 }

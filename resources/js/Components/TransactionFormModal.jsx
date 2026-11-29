@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { useForm } from '@inertiajs/react';
 import { ArrowDownLeft, ArrowUpRight, Loader2 } from 'lucide-react';
 import { Button } from '@/Components/ui/button';
@@ -12,34 +12,20 @@ import {
 } from '@/Components/ui/dialog';
 import { Input } from '@/Components/ui/input';
 import { Label } from '@/Components/ui/label';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/Components/ui/select';
 
 export default function TransactionFormModal({
     open,
     onOpenChange,
     transaction,
-    categories,
 }) {
     const isEditing = Boolean(transaction);
 
     const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
         type: 'expense',
         amount: '',
-        category_id: '',
         transaction_date: new Date().toISOString().slice(0, 10),
         description: '',
     });
-
-    const filteredCategories = useMemo(
-        () => categories.filter((c) => c.type === data.type),
-        [categories, data.type],
-    );
 
     useEffect(() => {
         if (!open) {
@@ -52,30 +38,18 @@ export default function TransactionFormModal({
             setData({
                 type: transaction.type,
                 amount: String(transaction.amount ?? ''),
-                category_id: transaction.category_id ? String(transaction.category_id) : '',
                 transaction_date: transaction.transaction_date || new Date().toISOString().slice(0, 10),
                 description: transaction.description || '',
             });
         } else {
-            const defaultExpense = categories.find((c) => c.type === 'expense');
             setData({
                 type: 'expense',
                 amount: '',
-                category_id: defaultExpense ? String(defaultExpense.id) : '',
                 transaction_date: new Date().toISOString().slice(0, 10),
                 description: '',
             });
         }
     }, [open, transaction]);
-
-    const handleTypeChange = (nextType) => {
-        const matchingCategory = categories.find((c) => c.type === nextType);
-        setData((prev) => ({
-            ...prev,
-            type: nextType,
-            category_id: matchingCategory ? String(matchingCategory.id) : '',
-        }));
-    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
@@ -115,7 +89,7 @@ export default function TransactionFormModal({
                         <div className="grid grid-cols-2 gap-2">
                             <button
                                 type="button"
-                                onClick={() => handleTypeChange('expense')}
+                                onClick={() => setData('type', 'expense')}
                                 className={`flex h-10 items-center justify-center gap-2 rounded-md border text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                                     data.type === 'expense'
                                         ? 'border-blue-600 bg-blue-50 text-blue-700'
@@ -127,7 +101,7 @@ export default function TransactionFormModal({
                             </button>
                             <button
                                 type="button"
-                                onClick={() => handleTypeChange('income')}
+                                onClick={() => setData('type', 'income')}
                                 className={`flex h-10 items-center justify-center gap-2 rounded-md border text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                                     data.type === 'income'
                                         ? 'border-blue-600 bg-blue-50 text-blue-700'
@@ -186,33 +160,11 @@ export default function TransactionFormModal({
                     </div>
 
                     <div className="space-y-2">
-                        <Label htmlFor="trx-category">Kategori</Label>
-                        <Select
-                            value={data.category_id}
-                            onValueChange={(val) => setData('category_id', val)}
-                        >
-                            <SelectTrigger id="trx-category">
-                                <SelectValue placeholder="Pilih kategori" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {filteredCategories.map((cat) => (
-                                    <SelectItem key={cat.id} value={String(cat.id)}>
-                                        {cat.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                        {errors.category_id && (
-                            <p className="text-xs text-red-600">{errors.category_id}</p>
-                        )}
-                    </div>
-
-                    <div className="space-y-2">
                         <Label htmlFor="trx-description">Deskripsi / Catatan</Label>
                         <textarea
                             id="trx-description"
                             name="description"
-                            rows={3}
+                            rows={4}
                             required
                             value={data.description}
                             onChange={(e) => setData('description', e.target.value)}

@@ -107,4 +107,38 @@ class TelegramUpdateHandlerTest extends TestCase
         $this->assertSame('total:year', $keyboard['inline_keyboard'][2][0]['callback_data']);
         $this->assertSame('total:all', $keyboard['inline_keyboard'][2][1]['callback_data']);
     }
+
+    public function test_formats_multi_item_multi_date_draft_with_totals_and_weekday(): void
+    {
+        $handler = new TelegramUpdateHandler(
+            new TelegramService(),
+            new TransactionParserService(),
+        );
+
+        $method = new \ReflectionMethod($handler, 'formatDraftMessage');
+        $method->setAccessible(true);
+
+        $html = $method->invoke($handler, [
+            [
+                'type' => 'expense',
+                'amount' => 1200000,
+                'transaction_date' => '2026-11-27',
+                'description' => 'Beli tepung terigu 10 sak',
+            ],
+            [
+                'type' => 'income',
+                'amount' => 2500000,
+                'transaction_date' => '2026-11-28',
+                'description' => 'Terima penjualan toko A',
+            ],
+        ], false);
+
+        $this->assertStringContainsString('(2 transaksi)', $html);
+        $this->assertStringContainsString('#1 • 💸', $html);
+        $this->assertStringContainsString('#2 • 💰', $html);
+        $this->assertStringContainsString('Jumat, 27 Nov 2026', $html);
+        $this->assertStringContainsString('Sabtu, 28 Nov 2026', $html);
+        $this->assertStringContainsString('Total Masuk', $html);
+        $this->assertStringContainsString('Total Keluar', $html);
+    }
 }

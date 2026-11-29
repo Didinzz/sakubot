@@ -12,7 +12,7 @@ import {
     XAxis,
     YAxis,
 } from 'recharts';
-import { BarChart3, PieChart as PieChartIcon } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, BarChart3, PieChart as PieChartIcon } from 'lucide-react';
 import {
     Card,
     CardContent,
@@ -20,17 +20,7 @@ import {
     CardHeader,
     CardTitle,
 } from '@/Components/ui/card';
-import { CategoryIcon, formatRupiah } from '@/lib/formatters';
-
-const BLUE_SLATE_PALETTE = [
-    '#1d4ed8',
-    '#2563eb',
-    '#3b82f6',
-    '#60a5fa',
-    '#93c5fd',
-    '#475569',
-    '#94a3b8',
-];
+import { formatRupiah } from '@/lib/formatters';
 
 function formatCompactRupiah(value) {
     const num = Number(value) || 0;
@@ -78,7 +68,7 @@ function TrendTooltip({ active, payload, label }) {
     );
 }
 
-function CategoryTooltip({ active, payload }) {
+function FlowTooltip({ active, payload }) {
     if (!active || !payload?.length) {
         return null;
     }
@@ -101,19 +91,19 @@ function CategoryTooltip({ active, payload }) {
 
 export default function CashflowCharts({
     dailyTrend,
-    categoryBreakdown,
+    flowDistribution,
     periodLabel,
     rangeDays,
 }) {
     const [chartTab, setChartTab] = useState('all');
 
     const hasTrendData = dailyTrend.some((d) => d.income > 0 || d.expense > 0);
-    const hasCategoryData = categoryBreakdown.length > 0;
+    const hasFlowData = flowDistribution.length > 0;
 
     const tabs = [
         { id: 'all', label: 'Semua Grafik' },
         { id: 'trend', label: 'Tren Arus Kas' },
-        { id: 'category', label: 'Per Kategori' },
+        { id: 'ratio', label: 'Proporsi Masuk/Keluar' },
     ];
 
     return (
@@ -202,7 +192,7 @@ export default function CashflowCharts({
                             </CardHeader>
                             <CardContent>
                                 {hasTrendData ? (
-                                    <div className="h-[280px] w-full">
+                                    <div className="h-[300px] w-full">
                                         <ResponsiveContainer width="100%" height="100%">
                                             <BarChart
                                                 data={dailyTrend}
@@ -248,13 +238,13 @@ export default function CashflowCharts({
                                         </ResponsiveContainer>
                                     </div>
                                 ) : (
-                                    <div className="flex h-[280px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/40 text-center">
+                                    <div className="flex h-[300px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/40 text-center">
                                         <BarChart3 className="h-8 w-8 text-slate-300" aria-hidden="true" />
                                         <p className="mt-2 text-sm font-medium text-slate-500">
                                             Belum ada data arus kas
                                         </p>
                                         <p className="mt-0.5 text-xs text-slate-400">
-                                            Catat transaksi lewat Telegram atau tombol di atas untuk melihat grafik.
+                                            Catat transaksi lewat Telegram atau menu Riwayat untuk melihat grafik.
                                         </p>
                                     </div>
                                 )}
@@ -262,7 +252,7 @@ export default function CashflowCharts({
                         </Card>
                     )}
 
-                    {(chartTab === 'all' || chartTab === 'category') && (
+                    {(chartTab === 'all' || chartTab === 'ratio') && (
                         <Card className={chartTab === 'all' ? 'lg:col-span-5' : ''}>
                             <CardHeader className="pb-3">
                                 <div className="flex items-center gap-2.5">
@@ -271,50 +261,50 @@ export default function CashflowCharts({
                                     </span>
                                     <div>
                                         <CardTitle className="text-sm font-semibold">
-                                            Pengeluaran per Kategori
+                                            Proporsi Pemasukan vs Pengeluaran
                                         </CardTitle>
                                         <CardDescription className="text-xs">
-                                            Distribusi biaya pada periode terpilih
+                                            Rasio arus kas pada periode terpilih
                                         </CardDescription>
                                     </div>
                                 </div>
                             </CardHeader>
                             <CardContent>
-                                {hasCategoryData ? (
+                                {hasFlowData ? (
                                     <div className="space-y-4">
-                                        <div className="h-[190px] w-full">
+                                        <div className="h-[210px] w-full">
                                             <ResponsiveContainer width="100%" height="100%">
                                                 <PieChart>
                                                     <Pie
-                                                        data={categoryBreakdown}
+                                                        data={flowDistribution}
                                                         dataKey="total"
                                                         nameKey="name"
                                                         cx="50%"
                                                         cy="50%"
-                                                        innerRadius={52}
-                                                        outerRadius={80}
-                                                        paddingAngle={2}
+                                                        innerRadius={56}
+                                                        outerRadius={86}
+                                                        paddingAngle={3}
                                                     >
-                                                        {categoryBreakdown.map((entry, idx) => (
+                                                        {flowDistribution.map((entry) => (
                                                             <Cell
-                                                                key={entry.name}
+                                                                key={entry.key}
                                                                 fill={
-                                                                    BLUE_SLATE_PALETTE[
-                                                                        idx % BLUE_SLATE_PALETTE.length
-                                                                    ]
+                                                                    entry.key === 'income'
+                                                                        ? '#2563eb'
+                                                                        : '#94a3b8'
                                                                 }
                                                             />
                                                         ))}
                                                     </Pie>
-                                                    <Tooltip content={<CategoryTooltip />} />
+                                                    <Tooltip content={<FlowTooltip />} />
                                                 </PieChart>
                                             </ResponsiveContainer>
                                         </div>
 
-                                        <div className="max-h-[120px] space-y-2 overflow-y-auto pr-1">
-                                            {categoryBreakdown.map((item, idx) => (
+                                        <div className="space-y-2.5 border-t border-slate-100 pt-3">
+                                            {flowDistribution.map((item) => (
                                                 <div
-                                                    key={item.name}
+                                                    key={item.key}
                                                     className="flex items-center justify-between text-xs"
                                                 >
                                                     <div className="flex items-center gap-2">
@@ -322,24 +312,31 @@ export default function CashflowCharts({
                                                             className="h-2.5 w-2.5 shrink-0 rounded-full"
                                                             style={{
                                                                 backgroundColor:
-                                                                    BLUE_SLATE_PALETTE[
-                                                                        idx % BLUE_SLATE_PALETTE.length
-                                                                    ],
+                                                                    item.key === 'income'
+                                                                        ? '#2563eb'
+                                                                        : '#94a3b8',
                                                             }}
                                                         />
-                                                        <CategoryIcon
-                                                            name={item.icon}
-                                                            className="h-3.5 w-3.5 text-slate-500"
-                                                        />
+                                                        {item.key === 'income' ? (
+                                                            <ArrowDownLeft
+                                                                className="h-3.5 w-3.5 text-blue-600"
+                                                                aria-hidden="true"
+                                                            />
+                                                        ) : (
+                                                            <ArrowUpRight
+                                                                className="h-3.5 w-3.5 text-slate-500"
+                                                                aria-hidden="true"
+                                                            />
+                                                        )}
                                                         <span className="font-medium text-slate-700">
-                                                            {item.name}
+                                                            {item.name} ({item.count}x)
                                                         </span>
                                                     </div>
                                                     <div className="flex items-center gap-2 tabular-nums">
                                                         <span className="font-semibold text-slate-900">
                                                             {formatRupiah(item.total)}
                                                         </span>
-                                                        <span className="w-10 text-right text-slate-400">
+                                                        <span className="w-11 text-right text-slate-400">
                                                             {item.percentage}%
                                                         </span>
                                                     </div>
@@ -348,13 +345,13 @@ export default function CashflowCharts({
                                         </div>
                                     </div>
                                 ) : (
-                                    <div className="flex h-[280px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/40 text-center">
+                                    <div className="flex h-[300px] flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/40 text-center">
                                         <PieChartIcon className="h-8 w-8 text-slate-300" aria-hidden="true" />
                                         <p className="mt-2 text-sm font-medium text-slate-500">
-                                            Belum ada pengeluaran
+                                            Belum ada data periode ini
                                         </p>
                                         <p className="mt-0.5 text-xs text-slate-400">
-                                            Proporsi kategori akan muncul setelah ada transaksi keluar.
+                                            Proporsi arus kas muncul setelah ada transaksi.
                                         </p>
                                     </div>
                                 )}
