@@ -61,6 +61,7 @@ class DashboardController extends Controller
                 'transaction_date' => $trx->transaction_date?->format('Y-m-d'),
                 'deleted_at' => $trx->deleted_at?->format('d M Y H:i'),
                 'source' => $trx->source,
+                'recorded_by_name' => $trx->recorded_by_name,
                 'raw_message' => $trx->raw_message,
             ])
             ->values();

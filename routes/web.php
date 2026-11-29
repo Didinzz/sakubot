@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\BotMemberController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\TransactionController;
@@ -22,9 +23,14 @@ Route::get('/', function () {
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'history'])->name('dashboard');
     Route::get('/grafik', [DashboardController::class, 'charts'])->name('charts');
+    Route::get('/akses-bot', [BotMemberController::class, 'index'])->name('bot-members.index');
 });
 
 Route::middleware('auth')->group(function () {
+    Route::post('/akses-bot', [BotMemberController::class, 'store'])->name('bot-members.store');
+    Route::patch('/akses-bot/{botMember}/toggle', [BotMemberController::class, 'toggle'])->name('bot-members.toggle');
+    Route::delete('/akses-bot/{botMember}', [BotMemberController::class, 'destroy'])->name('bot-members.destroy');
+
     Route::post('/transactions', [TransactionController::class, 'store'])->name('transactions.store');
     Route::delete('/transactions/bulk', [TransactionController::class, 'bulkDestroy'])->name('transactions.bulk-destroy');
     Route::post('/transactions/bulk-restore', [TransactionController::class, 'bulkRestore'])->name('transactions.bulk-restore');

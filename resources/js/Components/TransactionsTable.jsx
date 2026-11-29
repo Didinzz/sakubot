@@ -180,6 +180,11 @@ export default function TransactionsTable({
                                     </>
                                 )}
                             </span>
+                            {row.original.recorded_by_name && (
+                                <span className="text-slate-500">
+                                    • Oleh {row.original.recorded_by_name}
+                                </span>
+                            )}
                             {isTrashed && row.original.deleted_at && (
                                 <span className="text-red-500">
                                     • Dihapus {row.original.deleted_at}

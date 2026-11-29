@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'transaction_date',
     'raw_message',
     'source',
+    'recorded_by_name',
     'telegram_message_id',
 ])]
 class Transaction extends Model

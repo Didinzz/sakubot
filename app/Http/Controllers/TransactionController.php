@@ -16,6 +16,7 @@ class TransactionController extends Controller
             'user_id' => $request->user()->id,
             'category_id' => null,
             'source' => 'web',
+            'recorded_by_name' => $request->user()->name,
         ]);
 
         return back()->with('success', 'Transaksi berhasil ditambahkan.');

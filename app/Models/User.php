@@ -40,4 +40,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(Category::class);
     }
+
+    public function botMembers(): HasMany
+    {
+        return $this->hasMany(BotMember::class);
+    }
 }

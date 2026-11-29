@@ -10,6 +10,7 @@ import {
     Menu,
     ReceiptText,
     User as UserIcon,
+    Users,
     Wallet,
     X,
 } from 'lucide-react';
@@ -54,6 +55,13 @@ export default function AuthenticatedLayout({ header, children }) {
                                     >
                                         <BarChart3 className="h-4 w-4" aria-hidden="true" />
                                         <span>Grafik</span>
+                                    </NavLink>
+                                    <NavLink
+                                        href={route('bot-members.index')}
+                                        active={route().current('bot-members.*')}
+                                    >
+                                        <Users className="h-4 w-4" aria-hidden="true" />
+                                        <span>Akses Bot</span>
                                     </NavLink>
                                 </div>
                             </div>
@@ -126,6 +134,15 @@ export default function AuthenticatedLayout({ header, children }) {
                                 <span className="inline-flex items-center gap-2">
                                     <BarChart3 className="h-4 w-4" aria-hidden="true" />
                                     Grafik
+                                </span>
+                            </ResponsiveNavLink>
+                            <ResponsiveNavLink
+                                href={route('bot-members.index')}
+                                active={route().current('bot-members.*')}
+                            >
+                                <span className="inline-flex items-center gap-2">
+                                    <Users className="h-4 w-4" aria-hidden="true" />
+                                    Akses Bot
                                 </span>
                             </ResponsiveNavLink>
                         </div>

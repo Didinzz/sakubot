@@ -2,6 +2,7 @@
 
 namespace App\Services\Telegram;
 
+use App\Models\BotMember;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
@@ -41,52 +42,58 @@ class TelegramUpdateHandler
     {
         $chatId = $message['chat']['id'] ?? null;
         $fromId = $message['from']['id'] ?? null;
+        $fromUsername = $message['from']['username'] ?? null;
         $text = trim((string) ($message['text'] ?? ''));
 
         if (! $chatId || ! $fromId) {
             return;
         }
 
+        $fromIdStr = (string) $fromId;
+
         if ($text === '/id') {
             $this->telegram->sendMessage(
                 $chatId,
-                "🆔 Telegram User ID Anda: <code>{$fromId}</code>"
+                "🆔 Telegram User ID Anda: <code>{$fromIdStr}</code>"
             );
 
             return;
         }
 
-        if (! $this->isAllowedUser((string) $fromId)) {
+        // Tangani klaim undangan link: /start inv_<token>
+        if (preg_match('/^\/start\s+inv_([A-Za-z0-9]+)$/', $text, $inviteMatch)) {
+            $this->claimInviteToken($chatId, $fromIdStr, $fromUsername, $inviteMatch[1]);
+
+            return;
+        }
+
+        $actor = $this->resolveTelegramActor($fromIdStr);
+        if (! $actor) {
             $this->telegram->sendMessage(
                 $chatId,
-                "⛔ Akses ditolak. Bot ini hanya untuk pemilik akun.\n\nID Anda: <code>{$fromId}</code>"
+                "⛔ Akses ditolak. Bot ini khusus untuk pengguna yang diundang.\n\nMinta link undangan ke pemilik akun atau kirim ID ini: <code>{$fromIdStr}</code>"
             );
 
             return;
         }
 
-        $user = $this->resolveAndSyncUser((string) $fromId);
+        /** @var User $user */
+        $user = $actor['user'];
+        $isOwner = $actor['is_owner'];
+        $actorName = $actor['actor_name'];
 
         if (str_starts_with($text, '/start')) {
-            $this->sendStartMessage($chatId);
+            $this->sendStartMessage($chatId, $isOwner, $actorName);
 
             return;
         }
 
         if ($text === '/ping') {
             $nowWita = now()->format('d M Y H:i:s');
+            $roleLabel = $isOwner ? 'Pemilik' : 'Anggota';
             $this->telegram->sendMessage(
                 $chatId,
-                "🏓 <b>Pong!</b> SakuBot aktif.\n🕒 Waktu WITA: <code>{$nowWita}</code>"
-            );
-
-            return;
-        }
-
-        if (! $user) {
-            $this->telegram->sendMessage(
-                $chatId,
-                '⚠️ Akun user belum ditemukan di database. Jalankan seeder terlebih dahulu.'
+                "🏓 <b>Pong!</b> SakuBot aktif.\n👤 Akun: <b>".e($actorName)."</b> ({$roleLabel})\n🕒 Waktu WITA: <code>{$nowWita}</code>"
             );
 
             return;
@@ -105,13 +112,44 @@ class TelegramUpdateHandler
         }
 
         if ($text === '/dashboard') {
+            if (! $isOwner) {
+                $this->telegram->sendMessage(
+                    $chatId,
+                    '🔒 Link login cepat dashboard web hanya tersedia untuk pemilik pembukuan. Gunakan /rekap atau /total untuk melihat ringkasan di Telegram.'
+                );
+
+                return;
+            }
+
             $this->sendDashboardLink($chatId, $user);
 
             return;
         }
 
+        if (preg_match('/^\/undang(?:\s+(.*))?$/s', $text, $inviteCmd)) {
+            if (! $isOwner) {
+                $this->telegram->sendMessage($chatId, '⛔ Hanya pemilik pembukuan yang dapat membuat undangan.');
+
+                return;
+            }
+
+            $inviteName = trim((string) ($inviteCmd[1] ?? ''));
+            if ($inviteName === '') {
+                $this->telegram->sendMessage(
+                    $chatId,
+                    "ℹ️ Sertakan nama orang yang ingin diundang.\nContoh: <code>/undang Papa</code>"
+                );
+
+                return;
+            }
+
+            $this->createInviteFromTelegram($chatId, $user, $inviteName);
+
+            return;
+        }
+
         if ($text === '/batal') {
-            Cache::forget($this->pendingKey($user->id));
+            Cache::forget($this->pendingKey($fromIdStr));
             $this->telegram->sendMessage($chatId, '🗑️ Catatan tertunda dibatalkan.');
 
             return;
@@ -126,18 +164,112 @@ class TelegramUpdateHandler
             return;
         }
 
-        $pending = Cache::get($this->pendingKey($user->id));
+        $pending = Cache::get($this->pendingKey($fromIdStr));
         if (is_array($pending)) {
-            $this->handlePendingFollowUp($chatId, $user, $text, $pending);
+            $this->handlePendingFollowUp($chatId, $fromIdStr, $user, $actorName, $text, $pending);
 
             return;
         }
 
-        $this->createDraftPreview($chatId, $user, $text);
+        $this->createDraftPreview($chatId, $fromIdStr, $user, $actorName, $text);
     }
 
-    private function handlePendingFollowUp(int|string $chatId, User $user, string $text, array $pending): void
+    private function claimInviteToken(int|string $chatId, string $fromId, ?string $fromUsername, string $token): void
     {
+        $existingActor = $this->resolveTelegramActor($fromId);
+        if ($existingActor) {
+            $this->telegram->sendMessage(
+                $chatId,
+                '✅ Akun Telegram Anda (<b>'.e($existingActor['actor_name']).'</b>) sudah aktif di SakuBot. Anda bisa langsung mengirim catatan transaksi!'
+            );
+
+            return;
+        }
+
+        $invite = BotMember::with('owner')->where('invite_token', $token)->first();
+        if (! $invite || $invite->isExpired()) {
+            $this->telegram->sendMessage(
+                $chatId,
+                '⚠️ Link undangan tidak valid, sudah dipakai, atau telah kedaluwarsa. Minta link baru kepada pemilik pembukuan.'
+            );
+
+            return;
+        }
+
+        $invite->update([
+            'telegram_id' => $fromId,
+            'telegram_username' => $fromUsername,
+            'invite_token' => null,
+            'invite_expires_at' => null,
+            'joined_at' => now(),
+            'is_active' => true,
+        ]);
+
+        $this->telegram->sendMessage(
+            $chatId,
+            implode("\n", [
+                '🎉 <b>Selamat datang di SakuBot, '.e($invite->name).'!</b>',
+                '',
+                'Akses Telegram Anda sudah aktif. Anda sekarang bisa langsung mengirim catatan pemasukan dan pengeluaran bisnis di chat ini.',
+                '',
+                'Contoh: <i>beli tepung terigu 10 sak 1.250.000</i>',
+                'Ketik /start kapan saja untuk melihat panduan perintah.',
+            ])
+        );
+
+        $ownerTelegramId = $invite->owner?->telegram_id;
+        if ($ownerTelegramId && $ownerTelegramId !== $fromId) {
+            $usernameText = $fromUsername ? " (@{$fromUsername})" : '';
+            $this->telegram->sendMessage(
+                $ownerTelegramId,
+                '🔔 <b>'.e($invite->name)."</b>{$usernameText} baru saja bergabung ke SakuBot menggunakan link undangan."
+            );
+        }
+    }
+
+    private function createInviteFromTelegram(int|string $chatId, User $owner, string $inviteName): void
+    {
+        $botUsername = $this->telegram->getBotUsername();
+        if (! $botUsername) {
+            $this->telegram->sendMessage(
+                $chatId,
+                '⚠️ Username bot belum terdeteksi. Pastikan bot token benar atau buat undangan melalui menu Akses Bot di Web.'
+            );
+
+            return;
+        }
+
+        $token = Str::random(16);
+        $member = BotMember::create([
+            'user_id' => $owner->id,
+            'name' => mb_substr($inviteName, 0, 100),
+            'invite_token' => $token,
+            'invite_expires_at' => now()->addHours(24),
+            'is_active' => true,
+        ]);
+
+        $inviteUrl = "https://t.me/{$botUsername}?start=inv_{$token}";
+
+        $this->telegram->sendMessage(
+            $chatId,
+            implode("\n", [
+                '🔗 <b>Link Undangan Dibuat</b>',
+                '👤 Untuk: <b>'.e($member->name).'</b>',
+                '',
+                'Teruskan link berikut ke orang tersebut (berlaku 24 jam, hanya 1x pakai):',
+                e($inviteUrl),
+            ])
+        );
+    }
+
+    private function handlePendingFollowUp(
+        int|string $chatId,
+        string $fromId,
+        User $user,
+        string $actorName,
+        string $text,
+        array $pending
+    ): void {
         $amount = $this->parser->extractStandaloneAmount($text);
 
         if ($amount !== null) {
@@ -160,26 +292,31 @@ class TelegramUpdateHandler
                 if ($stillMissing) {
                     $pending['items'] = $items;
                     $pending['raw_message'] = $rawMessage;
-                    Cache::put($this->pendingKey($user->id), $pending, now()->addMinutes(30));
-                    $this->sendAskAmountMessage($chatId, $user->id, $items);
+                    Cache::put($this->pendingKey($fromId), $pending, now()->addMinutes(30));
+                    $this->sendAskAmountMessage($chatId, $fromId, $items);
 
                     return;
                 }
 
-                Cache::forget($this->pendingKey($user->id));
-                $this->sendDraftPreviewCard($chatId, $user->id, $rawMessage, $items);
+                Cache::forget($this->pendingKey($fromId));
+                $this->sendDraftPreviewCard($chatId, $fromId, $user->id, $actorName, $rawMessage, $items);
 
                 return;
             }
         }
 
-        // Jika jawaban bukan angka nominal murni (misal dilengkapi tanggal/detail atau transaksi baru)
-        Cache::forget($this->pendingKey($user->id));
-        $this->createDraftPreview($chatId, $user, $text, $pending['raw_message'] ?? null);
+        Cache::forget($this->pendingKey($fromId));
+        $this->createDraftPreview($chatId, $fromId, $user, $actorName, $text, $pending['raw_message'] ?? null);
     }
 
-    private function createDraftPreview(int|string $chatId, User $user, string $text, ?string $pendingContext = null): void
-    {
+    private function createDraftPreview(
+        int|string $chatId,
+        string $fromId,
+        User $user,
+        string $actorName,
+        string $text,
+        ?string $pendingContext = null
+    ): void {
         $this->telegram->sendChatAction($chatId, 'typing');
 
         $categories = Category::whereNull('user_id')
@@ -214,9 +351,11 @@ class TelegramUpdateHandler
 
         if ($result['has_missing_amount'] ?? false) {
             Cache::put(
-                $this->pendingKey($user->id),
+                $this->pendingKey($fromId),
                 [
                     'user_id' => $user->id,
+                    'actor_telegram_id' => $fromId,
+                    'recorded_by_name' => $actorName,
                     'chat_id' => $chatId,
                     'raw_message' => $rawMessage,
                     'items' => $result['items'],
@@ -224,15 +363,15 @@ class TelegramUpdateHandler
                 now()->addMinutes(30)
             );
 
-            $this->sendAskAmountMessage($chatId, $user->id, $result['items']);
+            $this->sendAskAmountMessage($chatId, $fromId, $result['items']);
 
             return;
         }
 
-        $this->sendDraftPreviewCard($chatId, $user->id, $rawMessage, $result['items']);
+        $this->sendDraftPreviewCard($chatId, $fromId, $user->id, $actorName, $rawMessage, $result['items']);
     }
 
-    private function sendAskAmountMessage(int|string $chatId, int $userId, array $items): void
+    private function sendAskAmountMessage(int|string $chatId, string $fromId, array $items): void
     {
         $missingIndex = 0;
         $missingItem = $items[0];
@@ -266,18 +405,26 @@ class TelegramUpdateHandler
             'reply_markup' => [
                 'inline_keyboard' => [
                     [
-                        ['text' => '❌ Batal', 'callback_data' => "pending:cancel:{$userId}"],
+                        ['text' => '❌ Batal', 'callback_data' => "pending:cancel:{$fromId}"],
                     ],
                 ],
             ],
         ]);
     }
 
-    private function sendDraftPreviewCard(int|string $chatId, int $userId, string $rawMessage, array $items): void
-    {
+    private function sendDraftPreviewCard(
+        int|string $chatId,
+        string $fromId,
+        int $userId,
+        string $actorName,
+        string $rawMessage,
+        array $items
+    ): void {
         $token = Str::lower(Str::random(10));
         $draft = [
             'user_id' => $userId,
+            'actor_telegram_id' => $fromId,
+            'recorded_by_name' => $actorName,
             'chat_id' => $chatId,
             'raw_message' => $rawMessage,
             'items' => $items,
@@ -287,7 +434,7 @@ class TelegramUpdateHandler
 
         $this->telegram->sendMessage(
             $chatId,
-            $this->formatDraftMessage($draft['items'], isSaved: false),
+            $this->formatDraftMessage($draft['items'], isSaved: false, recordedByName: $actorName),
             ['reply_markup' => $this->draftKeyboard($token)]
         );
     }
@@ -304,22 +451,16 @@ class TelegramUpdateHandler
             return;
         }
 
-        if (! $fromId || ! $this->isAllowedUser((string) $fromId)) {
+        $actor = $fromId ? $this->resolveTelegramActor((string) $fromId) : null;
+        if (! $actor) {
             $this->telegram->answerCallbackQuery($callbackId, 'Akses ditolak.');
 
             return;
         }
 
         if (preg_match('/^total:(today|week|month|prev_month|year|all)$/', $data, $totalMatches)) {
-            $user = $this->resolveAndSyncUser((string) $fromId);
-            if (! $user) {
-                $this->telegram->answerCallbackQuery($callbackId, 'Akun user tidak ditemukan.');
-
-                return;
-            }
-
             $period = $totalMatches[1];
-            $messageText = $this->buildTotalReportMessage($user, $period);
+            $messageText = $this->buildTotalReportMessage($actor['user'], $period);
 
             if ($chatId && $messageId) {
                 $this->telegram->editMessageText(
@@ -336,8 +477,7 @@ class TelegramUpdateHandler
         }
 
         if (preg_match('/^pending:cancel:(\d+)$/', $data, $pendingMatches)) {
-            $targetUserId = (int) $pendingMatches[1];
-            Cache::forget($this->pendingKey($targetUserId));
+            Cache::forget($this->pendingKey($pendingMatches[1]));
 
             if ($chatId && $messageId) {
                 $this->telegram->editMessageText(
@@ -387,6 +527,9 @@ class TelegramUpdateHandler
                 return;
             }
 
+            $updatedItems = [];
+            $newTypeLabel = '';
+
             foreach ($draft['items'] as $item) {
                 $nextType = ($item['type'] ?? 'expense') === 'expense' ? 'income' : 'expense';
                 $item['type'] = $nextType;
@@ -402,7 +545,11 @@ class TelegramUpdateHandler
                 $this->telegram->editMessageText(
                     $chatId,
                     (int) $messageId,
-                    $this->formatDraftMessage($draft['items'], isSaved: false),
+                    $this->formatDraftMessage(
+                        $draft['items'],
+                        isSaved: false,
+                        recordedByName: $draft['recorded_by_name'] ?? $actor['actor_name']
+                    ),
                     ['reply_markup' => $this->draftKeyboard($token)]
                 );
             }
@@ -419,7 +566,9 @@ class TelegramUpdateHandler
             return;
         }
 
-        DB::transaction(function () use ($draft, $messageId): void {
+        $recordedBy = $draft['recorded_by_name'] ?? $actor['actor_name'];
+
+        DB::transaction(function () use ($draft, $messageId, $recordedBy): void {
             foreach ($draft['items'] as $item) {
                 Transaction::create([
                     'user_id' => $draft['user_id'],
@@ -430,6 +579,7 @@ class TelegramUpdateHandler
                     'transaction_date' => $item['transaction_date'],
                     'raw_message' => $draft['raw_message'],
                     'source' => 'telegram',
+                    'recorded_by_name' => $recordedBy,
                     'telegram_message_id' => $messageId ? (int) $messageId : null,
                 ]);
             }
@@ -439,7 +589,7 @@ class TelegramUpdateHandler
             $this->telegram->editMessageText(
                 $chatId,
                 (int) $messageId,
-                $this->formatDraftMessage($draft['items'], isSaved: true),
+                $this->formatDraftMessage($draft['items'], isSaved: true, recordedByName: $recordedBy),
                 ['reply_markup' => ['inline_keyboard' => []]]
             );
         }
@@ -461,7 +611,7 @@ class TelegramUpdateHandler
         $this->telegram->answerCallbackQuery($callbackId, 'Draft sudah kedaluwarsa atau sudah diproses.');
     }
 
-    private function formatDraftMessage(array $items, bool $isSaved): string
+    private function formatDraftMessage(array $items, bool $isSaved, ?string $recordedByName = null): string
     {
         $count = count($items);
         $header = $isSaved
@@ -470,6 +620,10 @@ class TelegramUpdateHandler
 
         if ($count > 1) {
             $header .= " ({$count} transaksi)";
+        }
+
+        if ($recordedByName) {
+            $header .= "\n👤 Penginput: <b>".e($recordedByName).'</b>';
         }
 
         $blocks = [$header];
@@ -750,10 +904,10 @@ class TelegramUpdateHandler
         $this->telegram->sendMessage($chatId, $message, $options);
     }
 
-    private function sendStartMessage(int|string $chatId): void
+    private function sendStartMessage(int|string $chatId, bool $isOwner, string $actorName): void
     {
-        $message = implode("\n", [
-            '👋 <b>Selamat datang di SakuBot!</b>',
+        $lines = [
+            '👋 <b>Selamat datang di SakuBot, '.e($actorName).'!</b>',
             '',
             'Kirim catatan keuangan dengan bahasa bebas (boleh deskripsi panjang, bahkan banyak transaksi sekaligus dalam satu chat). Jika lupa menulis nominalnya, bot akan menanyakannya terlebih dahulu, lalu menampilkan <b>Preview Draft</b> sebelum disimpan:',
             '• <i>beli bahan kemasan 10 pack dari Toko Maju 250rb nota #04</i>',
@@ -763,13 +917,17 @@ class TelegramUpdateHandler
             '<b>Perintah tersedia:</b>',
             '/total — Hitung total dengan pilihan filter (Hari Ini, Minggu Ini, Bulan Ini, dll)',
             '/rekap — Ringkasan lengkap hari ini, bulan ini, dan tahun ini',
-            '/dashboard — Link login cepat ke Web Dashboard',
             '/batal — Batalkan catatan yang sedang tertunda',
             '/ping — Cek status bot & waktu WITA',
             '/id — Lihat Telegram User ID Anda',
-        ]);
+        ];
 
-        $this->telegram->sendMessage($chatId, $message);
+        if ($isOwner) {
+            $lines[] = '/undang Nama — Buat link undangan sekali pakai untuk anggota baru';
+            $lines[] = '/dashboard — Link login cepat ke Web Dashboard';
+        }
+
+        $this->telegram->sendMessage($chatId, implode("\n", $lines));
     }
 
     private function formatRupiah(int $amount, bool $signed = false): string
@@ -789,39 +947,54 @@ class TelegramUpdateHandler
         return "telegram_draft:{$token}";
     }
 
-    private function pendingKey(int $userId): string
+    private function pendingKey(string $fromId): string
     {
-        return "telegram_pending:{$userId}";
+        return "telegram_pending:{$fromId}";
     }
 
-    private function isAllowedUser(string $fromId): bool
+    private function resolveTelegramActor(string $fromId): ?array
     {
-        $allowedId = trim((string) config('services.telegram.allowed_user_id'));
-
-        if ($allowedId === '') {
-            return true;
-        }
-
-        return hash_equals($allowedId, $fromId);
-    }
-
-    private function resolveAndSyncUser(string $fromId): ?User
-    {
-        $user = User::where('telegram_id', $fromId)->first();
-        if ($user) {
-            return $user;
+        $owner = User::where('telegram_id', $fromId)->first();
+        if ($owner) {
+            return [
+                'user' => $owner,
+                'is_owner' => true,
+                'actor_name' => $owner->name,
+                'member' => null,
+            ];
         }
 
         $allowedId = trim((string) config('services.telegram.allowed_user_id'));
         if ($allowedId !== '' && hash_equals($allowedId, $fromId)) {
-            $primary = User::whereNull('telegram_id')->orderBy('id')->first();
+            $primary = User::orderBy('id')->first();
             if ($primary) {
-                $primary->update(['telegram_id' => $fromId]);
+                if ($primary->telegram_id === null) {
+                    $primary->update(['telegram_id' => $fromId]);
+                }
 
-                return $primary;
+                return [
+                    'user' => $primary,
+                    'is_owner' => true,
+                    'actor_name' => $primary->name,
+                    'member' => null,
+                ];
             }
         }
 
-        return User::orderBy('id')->first();
+        $member = BotMember::with('owner')
+            ->where('telegram_id', $fromId)
+            ->where('is_active', true)
+            ->first();
+
+        if ($member && $member->owner) {
+            return [
+                'user' => $member->owner,
+                'is_owner' => false,
+                'actor_name' => $member->name,
+                'member' => $member,
+            ];
+        }
+
+        return null;
     }
 }

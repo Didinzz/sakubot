@@ -3,6 +3,7 @@
 namespace App\Services\Telegram;
 
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -19,6 +20,21 @@ class TelegramService
     public function getMe(): array
     {
         return $this->request('getMe');
+    }
+
+    public function getBotUsername(): ?string
+    {
+        $configured = trim((string) config('services.telegram.bot_username'));
+        if ($configured !== '') {
+            return ltrim($configured, '@');
+        }
+
+        return Cache::remember('telegram_bot_username', now()->addDay(), function () {
+            $me = $this->getMe();
+            $username = data_get($me, 'result.username');
+
+            return is_string($username) && $username !== '' ? $username : null;
+        });
     }
 
     public function sendChatAction(int|string $chatId, string $action = 'typing'): array
